@@ -205,19 +205,12 @@ export async function getIpmaHourlyForecast(globalIdLocal) {
 
     // No IPMA a probabilidade de precipitação é calculada em blocos tri-horários
     // (00h, 03h, ..., 21h); as horas intermédias chegam com "-99.0". O valor de cada
-    // bloco abrange as 3 horas à sua volta (ex.: o das 15h cobre 14h, 15h e 16h).
+    // bloco refere-se às 3 horas que terminam nessa hora (ex.: o das 12h cobre 10h,
+    // 11h e 12h), tal como na app e no site do IPMA.
     const validProbs = points.filter(p => p.prob !== null);
     const blockProbAt = (timeMs) => {
-      let closest = null;
-      let minDiff = Infinity;
-      for (const vp of validProbs) {
-        const diff = Math.abs(timeMs - vp.timeMs);
-        if (diff < minDiff) {
-          minDiff = diff;
-          closest = vp;
-        }
-      }
-      return closest && minDiff <= 3 * HOUR_MS ? closest.prob : null;
+      const block = validProbs.find(vp => vp.timeMs >= timeMs && vp.timeMs - timeMs < 3 * HOUR_MS);
+      return block ? block.prob : null;
     };
 
     const series = [];
