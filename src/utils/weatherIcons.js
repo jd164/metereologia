@@ -31,6 +31,27 @@ export function getWeatherInfo(code) {
   return WMO_CODES[code] || { label: 'Condições Variáveis', icon: 'sun-cloud', type: 'variable' };
 }
 
+// Ícone para cada tipo de tempo do IPMA (weather-type-classe.json); não são códigos WMO
+const IPMA_TYPE_ICONS = {
+  1: 'sun', 2: 'sun-cloud', 3: 'sun-cloud', 4: 'cloud', 5: 'sun-cloud',
+  6: 'showers', 7: 'drizzle', 8: 'rain-heavy', 9: 'rain-light', 10: 'rain-light',
+  11: 'rain-heavy', 12: 'rain-light', 13: 'drizzle', 14: 'rain-heavy', 15: 'drizzle',
+  16: 'fog', 17: 'fog', 18: 'snow', 19: 'thunder', 20: 'thunder',
+  21: 'thunder-hail', 22: 'fog', 23: 'thunder', 24: 'cloud', 25: 'cloud',
+  26: 'fog', 27: 'cloud', 28: 'snow', 29: 'snow', 30: 'snow'
+};
+
+/**
+ * Descrição oficial e ícone de um tipo de tempo do IPMA
+ * @param {number} typeId - idTipoTempo / idWeatherType do IPMA
+ * @param {Object} types - dicionário devolvido por getIpmaWeatherTypes()
+ */
+export function getIpmaWeatherInfo(typeId, types = {}) {
+  const icon = IPMA_TYPE_ICONS[typeId];
+  if (!icon) return null;
+  return { label: types[typeId]?.descPT || 'Tipo de tempo IPMA', icon };
+}
+
 /**
  * Retorna o SVG correspondente ao tipo de tempo
  */

@@ -10,6 +10,52 @@ let districtsCache = null;
 let weatherTypesCache = null;
 let surfaceStationsCache = null;
 let surfaceStationsCacheTime = 0;
+let observationsPromise = null;
+let observationsTime = 0;
+const aggregateCache = new Map();
+
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const HOUR_MS = 3600 * 1000;
+// Leituras de estação mais antigas do que isto não servem para validar a previsão
+const MAX_OBS_AGE_MS = 2 * HOUR_MS;
+
+// O IPMA usa -99 como código de "sem dados" nas observações
+function cleanObs(value) {
+  return value === null || value === undefined || value === -99 ? null : value;
+}
+
+// As horas das observações do IPMA vêm em UTC sem sufixo de fuso horário
+function toUtcIso(time) {
+  if (!time || /Z$|[+-]\d{2}:\d{2}$/.test(time)) return time;
+  return `${time}Z`;
+}
+
+function fetchAggregate(globalIdLocal) {
+  const cached = aggregateCache.get(globalIdLocal);
+  if (cached && Date.now() - cached.time < CACHE_TTL_MS) return cached.promise;
+
+  const promise = fetch(`https://api.ipma.pt/public-data/forecast/aggregate/${globalIdLocal}.json`)
+    .then(res => {
+      if (!res.ok) throw new Error(`IPMA aggregate error: ${res.status}`);
+      return res.json();
+    });
+  aggregateCache.set(globalIdLocal, { promise, time: Date.now() });
+  promise.catch(() => aggregateCache.delete(globalIdLocal));
+  return promise;
+}
+
+function fetchObservations() {
+  if (!observationsPromise || Date.now() - observationsTime > CACHE_TTL_MS) {
+    observationsTime = Date.now();
+    observationsPromise = fetch(`${BASE_URL}/observation/meteorology/stations/observations.json`)
+      .then(res => {
+        if (!res.ok) throw new Error(`IPMA observations error: ${res.status}`);
+        return res.json();
+      });
+    observationsPromise.catch(() => { observationsPromise = null; });
+  }
+  return observationsPromise;
+}
 
 /**
  * Obtém a lista de distritos e concelhos com coordenadas e globalIdLocal (cobertura total de 400+ locais)
@@ -87,25 +133,22 @@ export async function getIpmaDailyForecast(globalIdLocal) {
   if (!globalIdLocal) return null;
   // 1. Tentar primeiro o endpoint agregado público que cobre todos os 423 concelhos
   try {
-    const aggRes = await fetch(`https://api.ipma.pt/public-data/forecast/aggregate/${globalIdLocal}.json`);
-    if (aggRes.ok) {
-      const json = await aggRes.json();
-      const dailyItems = json
-        .filter(item => item.idPeriodo === 24)
-        .map(item => ({
-          forecastDate: item.dataPrev.split('T')[0],
-          tMin: item.tMin,
-          tMax: item.tMax,
-          precipitaProb: (item.probabilidadePrecipita !== undefined && parseFloat(item.probabilidadePrecipita) >= 0)
-            ? item.probabilidadePrecipita
-            : '0.0',
-          idWeatherType: item.idTipoTempo,
-          iUv: item.iUv,
-          predWindDir: item.ddVento
-        }));
-      if (dailyItems.length > 0) {
-        return dailyItems;
-      }
+    const json = await fetchAggregate(globalIdLocal);
+    const dailyItems = json
+      .filter(item => item.idPeriodo === 24)
+      .map(item => ({
+        forecastDate: item.dataPrev.split('T')[0],
+        tMin: item.tMin,
+        tMax: item.tMax,
+        precipitaProb: (item.probabilidadePrecipita !== undefined && parseFloat(item.probabilidadePrecipita) >= 0)
+          ? item.probabilidadePrecipita
+          : null,
+        idWeatherType: item.idTipoTempo,
+        iUv: item.iUv,
+        predWindDir: item.ddVento
+      }));
+    if (dailyItems.length > 0) {
+      return dailyItems;
     }
   } catch (err) {
     console.warn(`Tentativa de previsão agregada diária falhou para ${globalIdLocal}:`, err);
@@ -130,64 +173,87 @@ export async function getIpmaDailyForecast(globalIdLocal) {
 export async function getIpmaHourlyForecast(globalIdLocal) {
   if (!globalIdLocal) return [];
   try {
-    const res = await fetch(`https://api.ipma.pt/public-data/forecast/aggregate/${globalIdLocal}.json`);
-    if (!res.ok) return [];
-    const json = await res.json();
+    const json = await fetchAggregate(globalIdLocal);
 
-    const hourlyItems = json.filter(item => item.idPeriodo === 1 && item.tMed !== undefined);
-    if (hourlyItems.length === 0) return [];
-
-    // No IPMA (modelo numérico AROME), a probabilidade de precipitação é calculada para
-    // intervalos tri-horários (a cada 3 horas: 00h, 03h, 06h, 09h, 12h, 15h, 18h, 21h).
-    // As horas intermédias chegam da API com probabilidadePrecipita = "-99.0" (código de ausência de cálculo horário isolado).
-    // No site e na aplicação do IPMA, esse valor tri-horário abrange as 3 horas do bloco (ex.: às 15h, cobre 14h, 15h e 16h).
-    const validProbs = [];
-    for (const item of hourlyItems) {
+    // idPeriodo 1 = horário (~72h); idPeriodo 3 = tri-horário, usado a partir do fim da série horária.
+    // dataPrev vem em UTC sem sufixo (as mesmas horas no Continente, Madeira e Açores).
+    const toPoint = (item) => {
       const rawProb = parseFloat(item.probabilidadePrecipita);
-      if (!isNaN(rawProb) && rawProb >= 0) {
-        const timeMs = new Date(item.dataPrev.endsWith('Z') ? item.dataPrev : item.dataPrev + 'Z').getTime();
-        validProbs.push({
-          timeMs,
-          prob: Math.round(rawProb)
-        });
-      }
-    }
-
-    return hourlyItems.map(item => {
-      const itemTimeMs = new Date(item.dataPrev.endsWith('Z') ? item.dataPrev : item.dataPrev + 'Z').getTime();
-      const rawProb = parseFloat(item.probabilidadePrecipita);
-      let prob = 0;
-
-      if (!isNaN(rawProb) && rawProb >= 0) {
-        prob = Math.round(rawProb);
-      } else if (validProbs.length > 0) {
-        // Encontrar o bloco tri-horário mais próximo (janela centrada de ±90 min: H-1, H, H+1)
-        let closest = null;
-        let minDiff = Infinity;
-        for (const vp of validProbs) {
-          const diff = Math.abs(itemTimeMs - vp.timeMs);
-          if (diff < minDiff) {
-            minDiff = diff;
-            closest = vp;
-          }
-        }
-        if (closest && minDiff <= 95 * 60 * 1000) {
-          prob = closest.prob;
-        } else if (closest && minDiff <= 3 * 3600 * 1000) {
-          prob = closest.prob;
-        }
-      }
-
       return {
-        time: item.dataPrev,
+        timeMs: Date.parse(toUtcIso(item.dataPrev)),
         temperature: parseFloat(item.tMed),
         humidity: item.hR ? parseFloat(item.hR) : null,
         windSpeed: item.ffVento ? parseFloat(item.ffVento) : null,
         windDirection: item.ddVento,
         weatherCode: item.idTipoTempo,
-        precipitationProbability: prob
+        prob: !isNaN(rawProb) && rawProb >= 0 ? Math.round(rawProb) : null
       };
-    });
+    };
+
+    const hourlyPoints = json
+      .filter(item => item.idPeriodo === 1 && item.tMed !== undefined)
+      .map(toPoint)
+      .filter(p => !isNaN(p.timeMs) && !isNaN(p.temperature));
+    const lastHourlyMs = hourlyPoints.length ? Math.max(...hourlyPoints.map(p => p.timeMs)) : -Infinity;
+    const triHourlyPoints = json
+      .filter(item => item.idPeriodo === 3 && item.tMed !== undefined)
+      .map(toPoint)
+      .filter(p => !isNaN(p.timeMs) && !isNaN(p.temperature) && p.timeMs > lastHourlyMs);
+
+    const points = [...hourlyPoints, ...triHourlyPoints].sort((a, b) => a.timeMs - b.timeMs);
+    if (points.length === 0) return [];
+
+    // No IPMA a probabilidade de precipitação é calculada em blocos tri-horários
+    // (00h, 03h, ..., 21h); as horas intermédias chegam com "-99.0". O valor de cada
+    // bloco abrange as 3 horas à sua volta (ex.: o das 15h cobre 14h, 15h e 16h).
+    const validProbs = points.filter(p => p.prob !== null);
+    const blockProbAt = (timeMs) => {
+      let closest = null;
+      let minDiff = Infinity;
+      for (const vp of validProbs) {
+        const diff = Math.abs(timeMs - vp.timeMs);
+        if (diff < minDiff) {
+          minDiff = diff;
+          closest = vp;
+        }
+      }
+      return closest && minDiff <= 3 * HOUR_MS ? closest.prob : null;
+    };
+
+    const series = [];
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      series.push({
+        time: new Date(p.timeMs).toISOString(),
+        temperature: p.temperature,
+        humidity: p.humidity,
+        windSpeed: p.windSpeed,
+        windDirection: p.windDirection,
+        weatherCode: p.weatherCode,
+        precipitationProbability: p.prob ?? blockProbAt(p.timeMs),
+        isInterpolated: false
+      });
+
+      // Preencher as horas em falta dentro dos blocos tri-horários por interpolação linear
+      const next = points[i + 1];
+      if (!next || next.timeMs - p.timeMs > 3 * HOUR_MS) continue;
+      for (let t = p.timeMs + HOUR_MS; t < next.timeMs; t += HOUR_MS) {
+        const f = (t - p.timeMs) / (next.timeMs - p.timeMs);
+        const nearest = f < 0.5 ? p : next;
+        const lerp = (a, b) => (a === null || b === null ? null : Math.round((a + (b - a) * f) * 10) / 10);
+        series.push({
+          time: new Date(t).toISOString(),
+          temperature: lerp(p.temperature, next.temperature),
+          humidity: lerp(p.humidity, next.humidity),
+          windSpeed: lerp(p.windSpeed, next.windSpeed),
+          windDirection: nearest.windDirection,
+          weatherCode: nearest.weatherCode,
+          precipitationProbability: blockProbAt(t),
+          isInterpolated: true
+        });
+      }
+    }
+    return series;
   } catch (err) {
     console.warn(`Erro ao carregar previsão horária agregada do IPMA para ${globalIdLocal}:`, err);
     return [];
@@ -223,12 +289,12 @@ export async function getIpmaSurfaceObservations() {
           latitude: f.geometry.coordinates[1],
           longitude: f.geometry.coordinates[0],
           temperature: p.temperatura,
-          humidity: p.humidade,
-          windSpeed: p.intensidadeVentoKM,
+          humidity: cleanObs(p.humidade),
+          windSpeed: cleanObs(p.intensidadeVentoKM),
           windDirection: p.descDirVento,
-          pressure: p.pressao,
-          precipitation: p.precAcumulada,
-          time: p.time
+          pressure: cleanObs(p.pressao),
+          precipitation: cleanObs(p.precAcumulada),
+          time: toUtcIso(p.time)
         });
       }
     }
@@ -258,16 +324,21 @@ export function calculateDistanceKm(lat1, lon1, lat2, lon2) {
 }
 
 /**
- * Encontra a estação de superfície do IPMA mais próxima das coordenadas indicadas
+ * Encontra a estação de superfície do IPMA mais próxima das coordenadas indicadas,
+ * dando prioridade às estações com leituras recentes
  */
 export async function findNearestIpmaStation(lat, lon) {
   const stations = await getIpmaSurfaceObservations();
   if (!stations || stations.length === 0) return null;
 
+  const isFresh = (s) => Date.now() - Date.parse(s.time) <= MAX_OBS_AGE_MS;
+  const freshStations = stations.filter(isFresh);
+  const candidates = freshStations.length > 0 ? freshStations : stations;
+
   let nearest = null;
   let minDistance = Infinity;
 
-  for (const station of stations) {
+  for (const station of candidates) {
     const dist = calculateDistanceKm(lat, lon, station.latitude, station.longitude);
     if (dist < minDistance) {
       minDistance = dist;
@@ -284,10 +355,10 @@ export async function findNearestIpmaStation(lat, lon) {
         if (latest && latest.temperature !== null && latest.temperature !== -99) {
           if (!nearest.time || new Date(latest.time) >= new Date(nearest.time)) {
             nearest.temperature = latest.temperature;
-            if (latest.humidity !== undefined && latest.humidity !== null) {
+            if (latest.humidity !== null) {
               nearest.humidity = latest.humidity;
             }
-            if (latest.windSpeed !== undefined && latest.windSpeed !== -99) {
+            if (latest.windSpeed !== null) {
               nearest.windSpeed = latest.windSpeed;
             }
             nearest.time = latest.time;
@@ -297,6 +368,7 @@ export async function findNearestIpmaStation(lat, lon) {
     } catch (e) {
       console.warn('Erro ao verificar última leitura horária da estação:', e);
     }
+    nearest.isStale = !isFresh(nearest);
   }
 
   return nearest;
@@ -308,21 +380,19 @@ export async function findNearestIpmaStation(lat, lon) {
 export async function getIpmaHourlyStationReadings(stationId) {
   if (!stationId) return [];
   try {
-    const res = await fetch(`${BASE_URL}/observation/meteorology/stations/observations.json`);
-    if (!res.ok) return [];
-    const json = await res.json();
+    const json = await fetchObservations();
     const timestamps = Object.keys(json).sort();
     
     return timestamps.map(ts => {
       const reading = json[ts]?.[stationId];
       if (!reading || reading.temperatura === null || reading.temperatura === -99) return null;
       return {
-        time: ts,
+        time: toUtcIso(ts),
         temperature: reading.temperatura,
-        humidity: reading.humidade,
-        windSpeed: reading.intensidadeVentoKM,
-        precipitation: reading.precAcumulada || 0,
-        radiation: reading.radiacao
+        humidity: cleanObs(reading.humidade),
+        windSpeed: cleanObs(reading.intensidadeVentoKM),
+        precipitation: cleanObs(reading.precAcumulada) || 0,
+        radiation: cleanObs(reading.radiacao)
       };
     }).filter(Boolean);
   } catch (err) {

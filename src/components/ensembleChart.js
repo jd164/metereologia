@@ -4,7 +4,7 @@
  */
 
 import { Chart, registerables } from 'chart.js';
-import { formatTime, formatDateShort } from '../utils/formatters.js';
+import { formatTime, formatDateShort, toLocalHourKey } from '../utils/formatters.js';
 
 Chart.register(...registerables);
 
@@ -18,7 +18,8 @@ export function renderEnsembleChart(container, {
   groundTruthData = null,
   ipmaHourlyReadings = [],
   ipmaHourlyForecast = [],
-  currentHourIndex = 0
+  currentHourIndex = 0,
+  utcOffsetSeconds = 0
 }) {
   if (!hourlyConsensus || hourlyConsensus.length === 0) {
     container.innerHTML = '';
@@ -30,7 +31,7 @@ export function renderEnsembleChart(container, {
   const slicedHours = hourlyConsensus.slice(startIdx, startIdx + 36);
 
   // Construir a série horária do IPMA com prioridade para a previsão horária oficial (AROME/IPMA) e leituras reais
-  const ipmaHourlyData = generateIpmaHourlySeries(slicedHours, ipmaDailyForecast, groundTruthData, ipmaHourlyReadings, ipmaHourlyForecast);
+  const ipmaHourlyData = generateIpmaHourlySeries(slicedHours, ipmaDailyForecast, groundTruthData, ipmaHourlyReadings, ipmaHourlyForecast, utcOffsetSeconds);
 
   container.innerHTML = `
     <section class="section-container chart-section">
@@ -74,17 +75,17 @@ export function renderEnsembleChart(container, {
       tabs.forEach(t => t.classList.remove('active'));
       tab.classList.add('active');
       currentMetric = tab.dataset.metric;
-      buildChart(canvas, slicedHours, modelsData, ipmaHourlyData, currentMetric);
+      buildChart(canvas, slicedHours, startIdx, modelsData, ipmaHourlyData, currentMetric);
     });
   });
 
-  buildChart(canvas, slicedHours, modelsData, ipmaHourlyData, currentMetric);
+  buildChart(canvas, slicedHours, startIdx, modelsData, ipmaHourlyData, currentMetric);
 }
 
 /**
  * Gera a série horária contínua do IPMA fundindo leituras reais da estação e previsão diária/horária oficial
  */
-function generateIpmaHourlySeries(hours, ipmaDaily, groundTruth, hourlyReadings = [], ipmaHourlyForecast = []) {
+function generateIpmaHourlySeries(hours, ipmaDaily, groundTruth, hourlyReadings = [], ipmaHourlyForecast = [], utcOffsetSeconds = 0) {
   const hasIpmaDaily = ipmaDaily && ipmaDaily.length > 0;
   const hasStation = groundTruth && groundTruth.realTemp !== undefined;
   const hasHourlyReadings = hourlyReadings && hourlyReadings.length > 0;
@@ -94,21 +95,20 @@ function generateIpmaHourlySeries(hours, ipmaDaily, groundTruth, hourlyReadings 
     return null;
   }
 
-  // Mapa de leituras horárias reais da estação (por timestamp YYYY-MM-DDTHH)
+  // Leituras da estação e previsão horária do IPMA vêm em UTC; indexar pela hora local do sítio
   const readingsMap = {};
   if (hasHourlyReadings) {
     hourlyReadings.forEach(r => {
-      const key = r.time.slice(0, 13);
-      readingsMap[key] = r;
+      const key = toLocalHourKey(r.time, utcOffsetSeconds);
+      if (key) readingsMap[key] = r;
     });
   }
 
-  // Mapa da previsão horária oficial do IPMA (por timestamp YYYY-MM-DDTHH)
   const forecastMap = {};
   if (hasHourlyForecast) {
     ipmaHourlyForecast.forEach(f => {
-      const key = f.time.slice(0, 13);
-      forecastMap[key] = f;
+      const key = toLocalHourKey(f.time, utcOffsetSeconds);
+      if (key) forecastMap[key] = f;
     });
   }
 
@@ -118,14 +118,12 @@ function generateIpmaHourlySeries(hours, ipmaDaily, groundTruth, hourlyReadings 
     const hourNum = new Date(h.time).getHours();
     
     // 1. Prioridade: Previsão horária oficial do modelo do IPMA (AROME) para a localidade selecionada
-    if (forecastMap[timeKey] && forecastMap[timeKey].temperature !== undefined) {
+    if (forecastMap[timeKey] && forecastMap[timeKey].temperature !== null && forecastMap[timeKey].temperature !== undefined) {
       const fc = forecastMap[timeKey];
-      const prob = (fc.precipitationProbability !== null && fc.precipitationProbability !== undefined)
-        ? fc.precipitationProbability
-        : 0;
+      const prob = fc.precipitationProbability ?? null;
       return {
         temperature: Math.round(fc.temperature * 10) / 10,
-        precipitationProbability: Math.round(prob),
+        precipitationProbability: prob === null ? null : Math.round(prob),
         precipitation: prob >= 70 ? 1.5 : (prob >= 40 ? 0.4 : 0),
         isRealObservation: false,
         isOfficialHourly: true
@@ -148,13 +146,13 @@ function generateIpmaHourlySeries(hours, ipmaDaily, groundTruth, hourlyReadings 
     let tMax = dayData ? parseFloat(dayData.tMax) : null;
     let prob = (dayData && !isNaN(parseFloat(dayData.precipitaProb)) && parseFloat(dayData.precipitaProb) >= 0)
       ? parseFloat(dayData.precipitaProb)
-      : 0;
+      : null;
 
     if (isNaN(tMin) || isNaN(tMax) || tMin === null || tMax === null) {
       if (hasStation) {
         tMin = Math.round((groundTruth.realTemp - 3.5) * 10) / 10;
         tMax = Math.round((groundTruth.realTemp + 4.0) * 10) / 10;
-        prob = 0;
+        prob = null;
       } else {
         return { temperature: null, precipitationProbability: null, precipitation: 0 };
       }
@@ -174,23 +172,21 @@ function generateIpmaHourlySeries(hours, ipmaDaily, groundTruth, hourlyReadings 
 
     return {
       temperature: temp,
-      precipitationProbability: Math.round(prob),
+      precipitationProbability: prob === null ? null : Math.round(prob),
       precipitation: prob >= 70 ? 1.5 : (prob >= 40 ? 0.4 : 0),
       isRealObservation: false
     };
   });
 }
 
-function buildChart(canvas, hours, modelsData, ipmaData, metric) {
+function buildChart(canvas, hours, startIdx, modelsData, ipmaData, metric) {
   if (chartInstance) {
     chartInstance.destroy();
   }
 
-  const labels = hours.map(h => {
-    const timeStr = formatTime(h.time);
-    const dateStr = formatDateShort(h.time);
-    return `${timeStr}\n${dateStr}`;
-  });
+  // Chart.js só quebra linhas nas labels quando estas são arrays
+  const labels = hours.map(h => [formatTime(h.time), formatDateShort(h.time)]);
+  const sliceModelHours = (model) => model.hourly.slice(startIdx, startIdx + hours.length);
 
   const datasets = [];
 
@@ -229,7 +225,7 @@ function buildChart(canvas, hours, modelsData, ipmaData, metric) {
     const modelKeys = Object.keys(modelsData);
     modelKeys.forEach((key, idx) => {
       const model = modelsData[key];
-      const modelHours = model.hourly.slice(0, hours.length);
+      const modelHours = sliceModelHours(model);
       datasets.push({
         label: model.modelInfo.name,
         data: modelHours.map(m => m.temperature),
@@ -272,7 +268,7 @@ function buildChart(canvas, hours, modelsData, ipmaData, metric) {
     const modelKeys = Object.keys(modelsData);
     modelKeys.forEach((key) => {
       const model = modelsData[key];
-      const modelHours = model.hourly.slice(0, hours.length);
+      const modelHours = sliceModelHours(model);
       datasets.push({
         label: model.modelInfo.name,
         data: modelHours.map(m => m.precipitationProbability),
@@ -312,7 +308,7 @@ function buildChart(canvas, hours, modelsData, ipmaData, metric) {
     const modelKeys = Object.keys(modelsData);
     modelKeys.forEach((key) => {
       const model = modelsData[key];
-      const modelHours = model.hourly.slice(0, hours.length);
+      const modelHours = sliceModelHours(model);
       datasets.push({
         type: 'line',
         label: model.modelInfo.name,

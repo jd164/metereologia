@@ -3,7 +3,7 @@
  */
 
 import { getWeatherInfo, getWeatherSvg } from '../utils/weatherIcons.js';
-import { formatTime, formatTemp, formatWind } from '../utils/formatters.js';
+import { formatTime, formatTemp, formatWind, formatProb, escapeHtml } from '../utils/formatters.js';
 
 export function renderHeroConsensus(container, { location, currentHour, confidence, isNight = false, onToggleViewMode, activeViewMode }) {
   if (!currentHour) {
@@ -39,10 +39,10 @@ export function renderHeroConsensus(container, { location, currentHour, confiden
       <div class="hero-header-row">
         <div class="hero-location-block">
           <div class="location-name-line">
-            <h2 class="location-name">${location.name}</h2>
+            <h2 class="location-name">${escapeHtml(location.name)}</h2>
             ${location.globalIdLocal ? '<span class="badge-ipma-official" title="Integrado com previsão oficial do IPMA e estações de superfície">IPMA Integrado</span>' : ''}
           </div>
-          <p class="location-subtitle">${location.country} • Atualização das ${formatTime(currentHour.time)}</p>
+          <p class="location-subtitle">${escapeHtml(location.country)} • Atualização das ${formatTime(currentHour.time)}</p>
         </div>
 
         <div class="view-mode-selector">
@@ -171,7 +171,7 @@ export function renderHeroConsensus(container, { location, currentHour, confiden
                 <span class="strip-pill-dot" style="background-color: ${m.color}"></span>
                 <span class="strip-pill-name">${m.name}</span>
                 <strong class="strip-pill-temp">${formatTemp(m.temperature)}°C</strong>
-                <span class="strip-pill-rain">${m.precipitationProbability}% chuva</span>
+                <span class="strip-pill-rain">${formatProb(m.precipitationProbability)} chuva</span>
               </div>
             `).join('')}
           </div>

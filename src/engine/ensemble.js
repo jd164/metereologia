@@ -74,6 +74,7 @@ export function computeHourlyConsensus(multiModelData, customWeights = DEFAULT_W
     let weightedPrecipSum = 0;
     let weightedWindSum = 0;
     let validWeightSum = 0;
+    let probWeightSum = 0;
 
     const perModelBreakdown = {};
 
@@ -81,23 +82,31 @@ export function computeHourlyConsensus(multiModelData, customWeights = DEFAULT_W
       const modelHourly = modelsData[key]?.hourly?.[hourIdx];
       if (!modelHourly || modelHourly.temperature === null) continue;
 
-      const w = weights[key] || 0.1;
+      const w = weights[key] ?? 0;
       const t = modelHourly.temperature;
-      const prob = modelHourly.precipitationProbability || 0;
+      // Alguns modelos (ex.: Météo-France) não fornecem probabilidade de precipitação
+      const rawProb = modelHourly.precipitationProbability;
+      const prob = rawProb === null || rawProb === undefined ? null : rawProb;
       const prec = modelHourly.precipitation || 0;
       const wind = modelHourly.windSpeed || 0;
 
       hourlyValues.push(t);
-      precipProbValues.push(prob);
       precipSumValues.push(prec);
       windSpeedValues.push(wind);
-      codes.push(modelHourly.weatherCode);
+      if (modelHourly.weatherCode !== null && modelHourly.weatherCode !== undefined) {
+        codes.push(modelHourly.weatherCode);
+      }
 
       weightedTempSum += t * w;
-      weightedPrecipProbSum += prob * w;
       weightedPrecipSum += prec * w;
       weightedWindSum += wind * w;
       validWeightSum += w;
+
+      if (prob !== null) {
+        precipProbValues.push(prob);
+        weightedPrecipProbSum += prob * w;
+        probWeightSum += w;
+      }
 
       perModelBreakdown[key] = {
         name: modelsData[key].modelInfo.name,
@@ -110,12 +119,16 @@ export function computeHourlyConsensus(multiModelData, customWeights = DEFAULT_W
       };
     }
 
-    if (validWeightSum === 0) validWeightSum = 1;
+    // Se todos os modelos disponíveis nesta hora tiverem peso 0, recorrer à média simples
+    const blend = (weightedSum, weightSum, values) => {
+      if (weightSum > 0) return weightedSum / weightSum;
+      return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+    };
 
-    const consensusTemp = Math.round((weightedTempSum / validWeightSum) * 10) / 10;
-    const consensusPrecipProb = Math.round(weightedPrecipProbSum / validWeightSum);
-    const consensusPrecip = Math.round((weightedPrecipSum / validWeightSum) * 10) / 10;
-    const consensusWind = Math.round((weightedWindSum / validWeightSum) * 10) / 10;
+    const consensusTemp = Math.round(blend(weightedTempSum, validWeightSum, hourlyValues) * 10) / 10;
+    const consensusPrecipProb = Math.round(blend(weightedPrecipProbSum, probWeightSum, precipProbValues));
+    const consensusPrecip = Math.round(blend(weightedPrecipSum, validWeightSum, precipSumValues) * 10) / 10;
+    const consensusWind = Math.round(blend(weightedWindSum, validWeightSum, windSpeedValues) * 10) / 10;
 
     const { stdDev: tempStdDev } = calculateMeanAndStdDev(hourlyValues);
     const tempMin = hourlyValues.length ? Math.min(...hourlyValues) : consensusTemp;
@@ -203,7 +216,7 @@ export function computeDailyConsensus(hourlyConsensus, ipmaDailyForecast = null)
 
       if (!isNaN(ipmaMin)) finalTMin = Math.round(((tMin * 0.7) + (ipmaMin * 0.3)) * 10) / 10;
       if (!isNaN(ipmaMax)) finalTMax = Math.round(((tMax * 0.7) + (ipmaMax * 0.3)) * 10) / 10;
-      if (!isNaN(ipmaProb)) finalPrecipProb = Math.round((precipProbMax * 0.7) + (ipmaProb * 0.3));
+      if (!isNaN(ipmaProb) && ipmaProb >= 0) finalPrecipProb = Math.round((precipProbMax * 0.7) + (ipmaProb * 0.3));
     }
 
     // Representação do código de tempo do dia (das 12h ou média diurna)

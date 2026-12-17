@@ -5,7 +5,7 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { getRainViewerFrames } from '../api/rainViewer.js';
-import { formatTime } from '../utils/formatters.js';
+import { formatTime, escapeHtml } from '../utils/formatters.js';
 
 let mapInstance = null;
 let radarTileLayers = [];
@@ -115,7 +115,7 @@ function initLeafletMap(containerEl, location, surfaceStations) {
 
   userMarker = L.marker([lat, lon], { icon: userIcon })
     .addTo(mapInstance)
-    .bindPopup(`<strong>${location.name}</strong><br>${location.country}`);
+    .bindPopup(`<strong>${escapeHtml(location.name)}</strong><br>${escapeHtml(location.country)}`);
 
   // Grupo de marcadores das estações de superfície do IPMA
   stationMarkersGroup = L.layerGroup().addTo(mapInstance);
@@ -157,7 +157,11 @@ function initLeafletMap(containerEl, location, surfaceStations) {
 }
 
 async function setupRainViewerRadar(timeLabel, btnPlay) {
+  const map = mapInstance;
   const data = await getRainViewerFrames();
+  // O mapa pode ter sido recriado (mudança de local) enquanto o pedido estava pendente
+  if (!map || map !== mapInstance) return;
+
   if (!data || !data.past || data.past.length === 0) {
     if (timeLabel) timeLabel.textContent = 'Radar temporariamente indisponível';
     return;
@@ -165,8 +169,6 @@ async function setupRainViewerRadar(timeLabel, btnPlay) {
 
   radarFrames = [...data.past, ...(data.nowcast || [])];
   const host = data.host;
-
-  if (!mapInstance) return;
 
   // Usar maxNativeZoom: 7 para que o Leaflet escale os tiles em zooms maiores, eliminando o erro 'Zoom level not supported'
   radarTileLayers = radarFrames.map(frame => {
@@ -179,7 +181,7 @@ async function setupRainViewerRadar(timeLabel, btnPlay) {
     });
   });
 
-  radarTileLayers.forEach(layer => layer.addTo(mapInstance));
+  radarTileLayers.forEach(layer => layer.addTo(map));
 
   currentFrameIndex = data.past.length - 1;
   showFrame(currentFrameIndex, timeLabel);

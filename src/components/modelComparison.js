@@ -2,10 +2,10 @@
  * Componente Model Comparison - Matriz Comparativa Lado a Lado dos Modelos Meteorológicos
  */
 
-import { getWeatherInfo, getWeatherSvg } from '../utils/weatherIcons.js';
-import { formatTemp, formatWind } from '../utils/formatters.js';
+import { getWeatherInfo, getWeatherSvg, getIpmaWeatherInfo } from '../utils/weatherIcons.js';
+import { formatTemp, formatWind, formatProb, escapeHtml } from '../utils/formatters.js';
 
-export function renderModelComparison(container, { currentHour, weights, ipmaDailyToday, groundTruthData, ipmaHourlyToday }) {
+export function renderModelComparison(container, { currentHour, weights, ipmaDailyToday, groundTruthData, ipmaHourlyToday, ipmaWeatherTypes = {} }) {
   if (!currentHour || !currentHour.models) {
     container.innerHTML = '';
     return;
@@ -22,16 +22,18 @@ export function renderModelComparison(container, { currentHour, weights, ipmaDai
       ? ipmaHourlyToday.temperature
       : (groundTruthData?.realTemp !== undefined && (groundTruthData.station?.distanceKm || 0) <= 5
           ? groundTruthData.realTemp
-          : (ipmaDailyToday ? Math.round(((parseFloat(ipmaDailyToday.tMin) + parseFloat(ipmaDailyToday.tMax)) / 2) * 10) / 10 : 21));
+          : (ipmaDailyToday ? Math.round(((parseFloat(ipmaDailyToday.tMin) + parseFloat(ipmaDailyToday.tMax)) / 2) * 10) / 10 : groundTruthData.realTemp));
     const ipmaProb = (ipmaHourlyToday?.precipitationProbability !== null && ipmaHourlyToday?.precipitationProbability !== undefined)
       ? Math.round(ipmaHourlyToday.precipitationProbability)
-      : (ipmaDailyToday && !isNaN(parseFloat(ipmaDailyToday.precipitaProb)) && parseFloat(ipmaDailyToday.precipitaProb) >= 0 ? Math.round(parseFloat(ipmaDailyToday.precipitaProb)) : 0);
+      : (ipmaDailyToday && !isNaN(parseFloat(ipmaDailyToday.precipitaProb)) && parseFloat(ipmaDailyToday.precipitaProb) >= 0 ? Math.round(parseFloat(ipmaDailyToday.precipitaProb)) : null);
     const diff = Math.round((ipmaTemp - consensusTemp) * 10) / 10;
     const diffText = diff > 0 ? `+${diff}°C vs consenso` : (diff < 0 ? `${diff}°C vs consenso` : 'Igual ao consenso');
 
+    const ipmaWeather = getIpmaWeatherInfo(ipmaHourlyToday?.weatherCode ?? ipmaDailyToday?.idWeatherType, ipmaWeatherTypes);
+
     const stationLabel = groundTruthData?.station?.distanceKm <= 5 ? 'Sensor de Solo' : 'Estação Próxima';
     const stationValue = groundTruthData?.station?.name 
-      ? `${groundTruthData.station.name.slice(0, 10)} (${formatTemp(groundTruthData.realTemp)}°)` 
+      ? `${escapeHtml(groundTruthData.station.name.slice(0, 10))} (${formatTemp(groundTruthData.measuredTemp ?? groundTruthData.realTemp)}°)` 
       : 'Oficial IPMA';
 
     ipmaCardHtml = `
@@ -48,18 +50,14 @@ export function renderModelComparison(container, { currentHour, weights, ipmaDai
         <div class="model-card-body">
           <div class="model-temp-row">
             <div class="model-temp-val" style="color: #fca5a5;">${formatTemp(ipmaTemp)}°C</div>
-            <div class="model-weather-icon">
-              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2">
-                <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/>
-              </svg>
-            </div>
+            <div class="model-weather-icon">${ipmaWeather ? getWeatherSvg(ipmaWeather.icon, 36) : ''}</div>
           </div>
-          <p class="model-weather-desc">Extremos: ${ipmaDailyToday?.tMin || '--'}° ~ ${ipmaDailyToday?.tMax || '--'}°C</p>
+          <p class="model-weather-desc">${ipmaWeather ? `${escapeHtml(ipmaWeather.label)} • ` : ''}Extremos: ${ipmaDailyToday?.tMin || '--'}° ~ ${ipmaDailyToday?.tMax || '--'}°C</p>
 
           <div class="model-metrics-list">
-            <div class="model-metric-item" title="Probabilidade oficial do IPMA calculada para o bloco tri-horário correspondente (nas últimas 3 horas)">
+            <div class="model-metric-item" title="Probabilidade oficial do IPMA calculada para o bloco tri-horário correspondente">
               <span class="metric-name">Prob. Chuva</span>
-              <span class="metric-val ${ipmaProb >= 40 ? 'val-rain' : ''}">${ipmaProb}%</span>
+              <span class="metric-val ${ipmaProb >= 40 ? 'val-rain' : ''}">${formatProb(ipmaProb)}</span>
             </div>
             <div class="model-metric-item">
               <span class="metric-name">${stationLabel}</span>
@@ -94,7 +92,7 @@ export function renderModelComparison(container, { currentHour, weights, ipmaDai
 
   const cardsHtml = models.map(([key, m]) => {
     const weather = getWeatherInfo(m.weatherCode);
-    const weightPercent = Math.round((weights[key] || 0.2) * 100);
+    const weightPercent = Math.round((weights[key] ?? 0) * 100);
     const diff = Math.round((m.temperature - consensusTemp) * 10) / 10;
     const diffText = diff > 0 ? `+${diff}°C vs consenso` : (diff < 0 ? `${diff}°C vs consenso` : 'Igual ao consenso');
 
@@ -128,7 +126,7 @@ export function renderModelComparison(container, { currentHour, weights, ipmaDai
           <div class="model-metrics-list">
             <div class="model-metric-item">
               <span class="metric-name">Prob. Chuva</span>
-              <span class="metric-val ${m.precipitationProbability >= 40 ? 'val-rain' : ''}">${m.precipitationProbability}%</span>
+              <span class="metric-val ${m.precipitationProbability >= 40 ? 'val-rain' : ''}">${formatProb(m.precipitationProbability)}</span>
             </div>
             <div class="model-metric-item">
               <span class="metric-name">Chuva Prevista</span>
@@ -166,7 +164,7 @@ export function renderModelComparison(container, { currentHour, weights, ipmaDai
           <div class="ipma-badge-flag">PT</div>
           <div class="ipma-banner-content">
             <strong>Previsão Oficial do IPMA para Hoje:</strong>
-            Mínima de ${ipmaDailyToday.tMin}°C, Máxima de ${ipmaDailyToday.tMax}°C, Probabilidade de precipitação: ${Math.round(parseFloat(ipmaDailyToday.precipitaProb))}%
+            Mínima de ${ipmaDailyToday.tMin}°C, Máxima de ${ipmaDailyToday.tMax}°C, Probabilidade de precipitação: ${formatProb(parseFloat(ipmaDailyToday.precipitaProb) >= 0 ? Math.round(parseFloat(ipmaDailyToday.precipitaProb)) : null)}
           </div>
         </div>
       ` : ''}

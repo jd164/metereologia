@@ -6,14 +6,15 @@
 import './style.css';
 
 // APIs
-import { getMultiModelForecast } from './api/openMeteo.js';
+import { getMultiModelForecast, getElevations } from './api/openMeteo.js';
 import { 
   getIpmaDailyForecast, 
   getIpmaHourlyForecast,
   findNearestIpmaStation, 
   getIpmaSurfaceObservations,
   getIpmaHourlyStationReadings,
-  getNearestIpmaLocation
+  getNearestIpmaLocation,
+  getIpmaWeatherTypes
 } from './api/ipma.js';
 
 // Engines
@@ -23,6 +24,7 @@ import { evaluateModelAccuracy } from './engine/groundTruth.js';
 
 // Utilities
 import { getSavedLocation, saveLocation, getFavorites, getSavedWeights, saveWeights } from './utils/storage.js';
+import { escapeHtml, toLocalHourKey } from './utils/formatters.js';
 
 // Components
 import { renderHeader } from './components/header.js';
@@ -51,6 +53,8 @@ const state = {
   ipmaDailyForecast: null,
   ipmaHourlyForecast: [],
   ipmaHourlyReadings: [],
+  ipmaWeatherTypes: {},
+  locationElevation: null,
   selectedHourIndex: null,
   isLoading: false
 };
@@ -102,10 +106,16 @@ function renderAppHeader() {
   });
 }
 
+let loadRequestId = 0;
+
 /**
  * Carrega e processa os dados meteorológicos
  */
 async function loadWeatherData() {
+  // Ignorar respostas de pedidos antigos se o utilizador mudar de local entretanto
+  const requestId = ++loadRequestId;
+  const isStale = () => requestId !== loadRequestId;
+
   state.isLoading = true;
   state.selectedHourIndex = null;
   showLoadingUI();
@@ -117,6 +127,7 @@ async function loadWeatherData() {
     // Se estiver em Portugal e faltar globalIdLocal, descobrir automaticamente
     if (isPortugal && !loc.globalIdLocal) {
       const nearestIpma = await getNearestIpmaLocation(loc.latitude, loc.longitude);
+      if (isStale()) return;
       if (nearestIpma) {
         loc.globalIdLocal = nearestIpma.globalIdLocal;
       }
@@ -138,74 +149,111 @@ async function loadWeatherData() {
     if (isPortugal) {
       promises.push(findNearestIpmaStation(loc.latitude, loc.longitude));
       promises.push(getIpmaSurfaceObservations());
+      promises.push(getIpmaWeatherTypes());
     } else {
       promises.push(Promise.resolve(null));
       promises.push(Promise.resolve([]));
+      promises.push(Promise.resolve({}));
     }
 
-    const [multiData, ipmaDaily, ipmaHourly, nearestStation, allStations] = await Promise.all(promises);
+    const [multiData, ipmaDaily, ipmaHourly, nearestStation, allStations, weatherTypes] = await Promise.all(promises);
+    if (isStale()) return;
+
+    // Com estação próxima: leituras horárias das últimas 24h e altitudes (local e estação)
+    const [hourlyReadings, elevations] = nearestStation?.id
+      ? await Promise.all([
+          getIpmaHourlyStationReadings(nearestStation.id),
+          getElevations([loc, nearestStation]).catch(err => {
+            console.warn('Erro ao obter altitudes para correção da estação:', err);
+            return [];
+          })
+        ])
+      : [[], []];
+    if (isStale()) return;
+
+    if (nearestStation) {
+      nearestStation.elevation = elevations[1] ?? null;
+    }
 
     state.multiModelData = multiData;
     state.ipmaDailyForecast = ipmaDaily;
     state.ipmaHourlyForecast = ipmaHourly || [];
     state.surfaceStations = allStations || [];
-
-    // Se tivermos estação mais próxima, obter as leituras horárias reais das últimas 24h
-    if (nearestStation?.id) {
-      state.ipmaHourlyReadings = await getIpmaHourlyStationReadings(nearestStation.id);
-    } else {
-      state.ipmaHourlyReadings = [];
-    }
+    state.ipmaHourlyReadings = hourlyReadings;
+    state.ipmaWeatherTypes = weatherTypes || {};
+    state.locationElevation = elevations[0] ?? null;
 
     // 1. Processar Ensemble & Consenso
     state.hourlyConsensus = computeHourlyConsensus(multiData, state.weights);
     state.dailyConsensus = computeDailyConsensus(state.hourlyConsensus, ipmaDaily);
 
-    // 2. Determinar a hora atual no fuso horário local
-    const currentHourIndex = findClosestHourIndex(state.hourlyConsensus);
-    state.currentHourData = state.hourlyConsensus[currentHourIndex] || state.hourlyConsensus[0];
+    // 2. Determinar a hora atual no fuso horário do local
+    state.currentHourData = getNowHourData();
 
     // 3. Calcular Índice de Confiança do Ensemble
     state.confidenceData = calculateHourConfidence(state.currentHourData);
 
-    // 4. Avaliar Precisão Ground Truth face à estação real
-    state.groundTruthData = evaluateModelAccuracy(nearestStation, state.currentHourData);
+    // 4. Avaliar Precisão Ground Truth face à estação real (na hora em que foi feita a medição)
+    state.groundTruthData = evaluateGroundTruth(nearestStation);
 
     // 5. Renderizar todos os componentes
     renderAllComponents();
+    renderRadar();
 
   } catch (err) {
+    if (isStale()) return;
     console.error('Falha ao carregar dados meteorológicos:', err);
     showErrorUI(err.message);
   } finally {
-    state.isLoading = false;
+    if (!isStale()) state.isLoading = false;
   }
 }
 
+function getCurrentHourIndex() {
+  return findClosestHourIndex(state.hourlyConsensus, getUtcOffsetSeconds());
+}
+
+function getNowHourData() {
+  return state.hourlyConsensus[getCurrentHourIndex()] || state.hourlyConsensus[0];
+}
+
+function getUtcOffsetSeconds() {
+  return state.multiModelData?.utcOffsetSeconds ?? 0;
+}
+
 /**
- * Encontra o índice da hora exata local no array de horas (sem desfasamento de fuso horário)
+ * Compara a leitura da estação com a previsão para a hora em que a leitura foi feita
+ * (a última observação publicada pelo IPMA pode ter 1-2 horas de atraso)
  */
-function findClosestHourIndex(hours) {
+function evaluateGroundTruth(station) {
+  if (!station) return null;
+  const obsKey = station.time ? toLocalHourKey(station.time, getUtcOffsetSeconds()) : null;
+  const observedHour = (obsKey && state.hourlyConsensus.find(h => h.time.startsWith(obsKey))) || getNowHourData();
+  return evaluateModelAccuracy(station, observedHour, { locationElevation: state.locationElevation });
+}
+
+/**
+ * Encontra o índice da hora atual no array de horas.
+ * As horas da Open-Meteo vêm no fuso horário do local (sem sufixo), por isso a hora
+ * atual é calculada com o desvio UTC do local e não com o fuso horário do navegador.
+ */
+function findClosestHourIndex(hours, utcOffsetSeconds = 0) {
   if (!hours || hours.length === 0) return 0;
-  
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  const hour = String(now.getHours()).padStart(2, '0');
-  const targetPrefix = `${year}-${month}-${day}T${hour}`;
+
+  const nowMs = Date.now();
+  const targetPrefix = new Date(nowMs + utcOffsetSeconds * 1000).toISOString().slice(0, 13);
 
   // Procurar primeiro por correspondência direta de hora local
   const directIdx = hours.findIndex(h => h.time.startsWith(targetPrefix));
   if (directIdx !== -1) return directIdx;
 
   // Fallback por proximidade temporal
-  const nowMs = now.getTime();
   let closestIdx = 0;
   let minDiff = Infinity;
 
   hours.forEach((h, idx) => {
-    const diff = Math.abs(new Date(h.time).getTime() - nowMs);
+    const hourUtcMs = Date.parse(`${h.time}Z`) - utcOffsetSeconds * 1000;
+    const diff = Math.abs(hourUtcMs - nowMs);
     if (diff < minDiff) {
       minDiff = diff;
       closestIdx = idx;
@@ -249,9 +297,9 @@ function renderAllComponents() {
   });
 
   // 2. Model Comparison (visível em modo 'models' ou como secção detalhada)
-  const currentHourIndex = findClosestHourIndex(state.hourlyConsensus);
+  const currentHourIndex = getCurrentHourIndex();
   const currentHourKey = state.currentHourData?.time?.slice(0, 13);
-  const ipmaHourlyToday = state.ipmaHourlyForecast?.find(h => h.time.startsWith(currentHourKey));
+  const ipmaHourlyToday = state.ipmaHourlyForecast?.find(h => toLocalHourKey(h.time, getUtcOffsetSeconds()) === currentHourKey);
   const todayStr = state.currentHourData?.time?.split('T')[0];
   const ipmaToday = state.ipmaDailyForecast?.find(d => d.forecastDate === todayStr);
 
@@ -260,7 +308,8 @@ function renderAllComponents() {
     weights: state.weights,
     ipmaDailyToday: ipmaToday,
     groundTruthData: state.groundTruthData,
-    ipmaHourlyToday
+    ipmaHourlyToday,
+    ipmaWeatherTypes: state.ipmaWeatherTypes
   });
 
   if (state.viewMode === 'consensus') {
@@ -283,7 +332,8 @@ function renderAllComponents() {
     groundTruthData: state.groundTruthData,
     ipmaHourlyReadings: state.ipmaHourlyReadings,
     ipmaHourlyForecast: state.ipmaHourlyForecast,
-    currentHourIndex
+    currentHourIndex,
+    utcOffsetSeconds: state.multiModelData.utcOffsetSeconds
   });
 
   // 5. Previsão Horária (com suporte a clique para inspecionar qualquer hora)
@@ -292,12 +342,10 @@ function renderAllComponents() {
     currentHourIndex,
     selectedHourIndex: state.selectedHourIndex !== null ? state.selectedHourIndex : currentHourIndex,
     onSelectHour: (index) => {
+      // O ground truth compara com a hora da última leitura da estação, por isso não muda com a hora selecionada
       state.selectedHourIndex = index;
       state.currentHourData = state.hourlyConsensus[index] || state.hourlyConsensus[0];
       state.confidenceData = calculateHourConfidence(state.currentHourData);
-      if (state.groundTruthData?.station) {
-        state.groundTruthData = evaluateModelAccuracy(state.groundTruthData.station, state.currentHourData);
-      }
       renderAllComponents();
     }
   });
@@ -306,8 +354,12 @@ function renderAllComponents() {
   renderDailyForecast(dom.daily, {
     dailyConsensus: state.dailyConsensus
   });
+}
 
-  // 7. Radar Map
+/**
+ * O mapa só é recriado quando os dados mudam (não a cada clique numa hora)
+ */
+function renderRadar() {
   renderRadarMap(dom.radar, {
     location: state.currentLocation,
     surfaceStations: state.surfaceStations
@@ -338,12 +390,14 @@ function openWeightsSettingsModal() {
         state.hourlyConsensus = computeHourlyConsensus(state.multiModelData, state.weights);
         state.dailyConsensus = computeDailyConsensus(state.hourlyConsensus, state.ipmaDailyForecast);
         
-        const currentHourIndex = findClosestHourIndex(state.hourlyConsensus);
-        state.currentHourData = state.hourlyConsensus[currentHourIndex] || state.hourlyConsensus[0];
+        const nowHourData = getNowHourData();
+        state.currentHourData = state.selectedHourIndex !== null
+          ? (state.hourlyConsensus[state.selectedHourIndex] || nowHourData)
+          : nowHourData;
         state.confidenceData = calculateHourConfidence(state.currentHourData);
 
         if (state.groundTruthData?.station) {
-          state.groundTruthData = evaluateModelAccuracy(state.groundTruthData.station, state.currentHourData);
+          state.groundTruthData = evaluateGroundTruth(state.groundTruthData.station);
         }
 
         renderAllComponents();
@@ -369,7 +423,7 @@ function showErrorUI(message) {
   dom.hero.innerHTML = `
     <div class="hero-consensus-card" style="border-color: rgba(239, 68, 68, 0.4); padding: 3rem;">
       <h3 style="color: #f87171; font-family: var(--font-display); margin-bottom: 0.5rem;">Não foi possível carregar as previsões</h3>
-      <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">${message}</p>
+      <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">${escapeHtml(message)}</p>
       <button class="btn btn-primary" onclick="window.location.reload()">Tentar Novamente</button>
     </div>
   `;

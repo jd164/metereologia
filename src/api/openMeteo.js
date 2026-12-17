@@ -5,6 +5,7 @@
 
 const FORECAST_BASE_URL = 'https://api.open-meteo.com/v1/forecast';
 const GEOCODING_BASE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
+const ELEVATION_BASE_URL = 'https://api.open-meteo.com/v1/elevation';
 
 export const SUPPORTED_MODELS = [
   { id: 'ecmwf_ifs025', name: 'ECMWF (IFS)', origin: 'União Europeia', defaultWeight: 0.35, color: '#3b82f6' },
@@ -41,6 +42,20 @@ export async function searchLocations(query) {
     console.warn('Erro ao pesquisar localidades:', err);
     return [];
   }
+}
+
+/**
+ * Obtém a altitude (m) de um ou mais pontos a partir do modelo digital de terreno da Open-Meteo
+ */
+export async function getElevations(points) {
+  const params = new URLSearchParams({
+    latitude: points.map(p => p.latitude).join(','),
+    longitude: points.map(p => p.longitude).join(',')
+  });
+  const res = await fetch(`${ELEVATION_BASE_URL}?${params.toString()}`);
+  if (!res.ok) throw new Error(`Elevation error: ${res.status}`);
+  const data = await res.json();
+  return data.elevation || [];
 }
 
 /**
@@ -160,6 +175,7 @@ function processMultiModelData(raw) {
     longitude: raw.longitude,
     elevation: raw.elevation,
     timezone: raw.timezone,
+    utcOffsetSeconds: raw.utc_offset_seconds ?? 0,
     current: raw.current,
     daily: raw.daily,
     times: times,
@@ -192,6 +208,7 @@ function processFallbackData(raw) {
     longitude: raw.longitude,
     elevation: raw.elevation,
     timezone: raw.timezone,
+    utcOffsetSeconds: raw.utc_offset_seconds ?? 0,
     current: raw.current,
     daily: raw.daily,
     times: times,

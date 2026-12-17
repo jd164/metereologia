@@ -25,10 +25,10 @@ export function calculateHourConfidence(hourConsensus) {
 
   // 2. Penalização por Dispersão de Precipitação
   // Se uns modelos derem probabilidade > 50% e outros < 20%, há choque de previsões
-  const probs = models.map(m => m.precipitationProbability);
-  const minProb = Math.min(...probs);
-  const maxProb = Math.max(...probs);
-  const probSpread = maxProb - minProb;
+  const probs = models
+    .map(m => m.precipitationProbability)
+    .filter(p => p !== null && p !== undefined);
+  const probSpread = probs.length >= 2 ? Math.max(...probs) - Math.min(...probs) : 0;
 
   let precipPenalty = 0;
   if (probSpread > 20) {

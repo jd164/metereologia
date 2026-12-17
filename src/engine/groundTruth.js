@@ -2,17 +2,33 @@
  * Ground Truth Engine - Validação e Ranking de Precisão com Estações Reais do IPMA
  */
 
+// Gradiente térmico vertical da atmosfera padrão (°C por metro)
+const LAPSE_RATE_C_PER_M = 0.0065;
+// Abaixo desta diferença de altitude a correção é menor do que o erro do próprio sensor
+const MIN_ELEVATION_DIFF_M = 50;
+
 /**
  * Avalia o desempenho dos modelos em relação à estação real mais próxima
  * @param {Object} nearestStation - Objeto com dados em tempo real da estação do IPMA
- * @param {Object} currentConsensusHour - Dados do consenso e de cada modelo para a hora atual
+ * @param {Object} currentConsensusHour - Dados do consenso e de cada modelo para a hora da medição
+ * @param {Object} options - locationElevation: altitude (m) do local pesquisado
  */
-export function evaluateModelAccuracy(nearestStation, currentConsensusHour) {
+export function evaluateModelAccuracy(nearestStation, currentConsensusHour, { locationElevation = null } = {}) {
   if (!nearestStation || !currentConsensusHour || nearestStation.temperature === undefined) {
     return null;
   }
 
-  const realTemp = nearestStation.temperature;
+  // Trazer a temperatura medida para a altitude do local, que é a altitude prevista pelos modelos
+  const measuredTemp = nearestStation.temperature;
+  let elevationDiff = null;
+  let altitudeCorrection = 0;
+  if (Number.isFinite(nearestStation.elevation) && Number.isFinite(locationElevation)) {
+    elevationDiff = Math.round(nearestStation.elevation - locationElevation);
+    if (Math.abs(elevationDiff) >= MIN_ELEVATION_DIFF_M) {
+      altitudeCorrection = Math.round(elevationDiff * LAPSE_RATE_C_PER_M * 10) / 10;
+    }
+  }
+  const realTemp = Math.round((measuredTemp + altitudeCorrection) * 10) / 10;
   const realWind = nearestStation.windSpeed;
   const models = currentConsensusHour.models || {};
 
@@ -53,6 +69,11 @@ export function evaluateModelAccuracy(nearestStation, currentConsensusHour) {
   return {
     station: nearestStation,
     realTemp,
+    measuredTemp,
+    altitudeCorrection,
+    elevationDiff,
+    locationElevation,
+    observedHourTime: currentConsensusHour.time,
     realWind,
     ranking: evaluations,
     winner: evaluations[0],

@@ -3,7 +3,10 @@
  */
 
 import { searchLocations } from '../api/openMeteo.js';
-import { getIpmaLocations } from '../api/ipma.js';
+import { getIpmaLocations, getNearestIpmaLocation, calculateDistanceKm } from '../api/ipma.js';
+import { escapeHtml } from '../utils/formatters.js';
+
+let outsideClickHandler = null;
 
 export function renderHeader(container, { onSelectLocation, onOpenSettings, currentLoc, favorites }) {
   container.innerHTML = `
@@ -76,8 +79,8 @@ export function renderHeader(container, { onSelectLocation, onOpenSettings, curr
   // Renderizar pills de favoritos
   function updateFavoritesPills() {
     favContainer.innerHTML = favorites.map(fav => `
-      <button class="pill-favorite ${fav.name === currentLoc?.name ? 'active' : ''}" data-lat="${fav.latitude}" data-lon="${fav.longitude}" data-name="${fav.name}">
-        ${fav.name}
+      <button class="pill-favorite ${fav.name === currentLoc?.name ? 'active' : ''}" data-lat="${fav.latitude}" data-lon="${fav.longitude}" data-name="${escapeHtml(fav.name)}">
+        ${escapeHtml(fav.name)}
       </button>
     `).join('');
 
@@ -85,7 +88,7 @@ export function renderHeader(container, { onSelectLocation, onOpenSettings, curr
       btn.addEventListener('click', () => {
         const name = btn.dataset.name;
         const fav = favorites.find(f => f.name === name);
-        if (fav) onSelectLocation(fav);
+        if (fav) onSelectLocation({ ...fav });
       });
     });
   }
@@ -149,17 +152,17 @@ export function renderHeader(container, { onSelectLocation, onOpenSettings, curr
       ];
 
       if (combined.length === 0) {
-        dropdown.innerHTML = `<div class="autocomplete-item empty">Nenhuma localidade encontrada para "${val}"</div>`;
+        dropdown.innerHTML = `<div class="autocomplete-item empty">Nenhuma localidade encontrada para "${escapeHtml(val)}"</div>`;
         return;
       }
 
       dropdown.innerHTML = combined.map((loc, idx) => `
         <div class="autocomplete-item" data-index="${idx}">
           <div class="autocomplete-info">
-            <span class="autocomplete-name">${loc.name}</span>
-            <span class="autocomplete-country">${loc.country}</span>
+            <span class="autocomplete-name">${escapeHtml(loc.name)}</span>
+            <span class="autocomplete-country">${escapeHtml(loc.country)}</span>
           </div>
-          <span class="autocomplete-badge">${loc.badge}</span>
+          <span class="autocomplete-badge">${escapeHtml(loc.badge)}</span>
         </div>
       `).join('');
 
@@ -184,12 +187,16 @@ export function renderHeader(container, { onSelectLocation, onOpenSettings, curr
     searchInput.focus();
   });
 
-  // Fechar dropdown ao clicar fora
-  document.addEventListener('click', (e) => {
+  // Fechar dropdown ao clicar fora (o header é re-renderizado a cada mudança de local)
+  if (outsideClickHandler) {
+    document.removeEventListener('click', outsideClickHandler);
+  }
+  outsideClickHandler = (e) => {
     if (!container.contains(e.target)) {
       dropdown.classList.add('hidden');
     }
-  });
+  };
+  document.addEventListener('click', outsideClickHandler);
 
   // Botão GPS
   btnGps.addEventListener('click', () => {
@@ -204,25 +211,15 @@ export function renderHeader(container, { onSelectLocation, onOpenSettings, curr
         const lat = pos.coords.latitude;
         const lon = pos.coords.longitude;
         
-        // Tentar encontrar se é concelho próximo do IPMA
-        const ipmaLocs = await getIpmaLocations();
-        let closest = null;
-        let minDist = Infinity;
-        for (const loc of ipmaLocs) {
-          const d = Math.hypot(lat - loc.latitude, lon - loc.longitude);
-          if (d < minDist) {
-            minDist = d;
-            closest = loc;
-          }
-        }
-
-        const isVeryClose = minDist < 0.2; // ~20km
+        // Só tratar como Portugal se houver um concelho do IPMA a menos de 70 km
+        const nearest = await getNearestIpmaLocation(lat, lon);
+        const distKm = nearest ? calculateDistanceKm(lat, lon, nearest.latitude, nearest.longitude) : Infinity;
         const loc = {
-          name: isVeryClose ? closest.name : 'Minha Localização',
-          country: 'Portugal',
+          name: distKm < 20 ? nearest.name : 'Minha Localização',
+          country: nearest ? 'Portugal' : 'Localização GPS',
           latitude: lat,
           longitude: lon,
-          globalIdLocal: isVeryClose ? closest.globalIdLocal : null
+          globalIdLocal: nearest ? nearest.globalIdLocal : null
         };
         onSelectLocation(loc);
       },

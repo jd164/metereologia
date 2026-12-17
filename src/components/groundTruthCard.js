@@ -2,7 +2,7 @@
  * Componente Ground Truth Card - Validação em Tempo Real com Estações Meteorológicas do IPMA
  */
 
-import { formatTime, formatTemp, formatWind } from '../utils/formatters.js';
+import { formatTime, formatTemp, formatWind, escapeHtml } from '../utils/formatters.js';
 
 export function renderGroundTruthCard(container, { groundTruthData, isPortugal = true }) {
   if (!isPortugal || !groundTruthData || !groundTruthData.station) {
@@ -27,8 +27,13 @@ export function renderGroundTruthCard(container, { groundTruthData, isPortugal =
     return;
   }
 
-  const { station, realTemp, realWind, ranking, winner } = groundTruthData;
+  const { station, realTemp, ranking, winner, altitudeCorrection, elevationDiff } = groundTruthData;
+  const measuredTemp = groundTruthData.measuredTemp ?? realTemp;
   const isConsensusWinner = winner?.isConsensus;
+  const stationName = escapeHtml(station.name);
+  const altitudeNote = altitudeCorrection
+    ? `Corrigida para a altitude do local: ${realTemp.toFixed(1)}°C (estação ${Math.abs(elevationDiff)} m mais ${elevationDiff > 0 ? 'alta' : 'baixa'})`
+    : '';
 
   const rankingRows = ranking.map((item, idx) => {
     const isWinner = idx === 0;
@@ -69,15 +74,17 @@ export function renderGroundTruthCard(container, { groundTruthData, isPortugal =
           </div>
           <h3 class="section-title">Verificação com Estação Oficial do IPMA</h3>
           <p class="section-subtitle">
-            Estação física de solo: <strong>${station.name}</strong> (a ~${station.distanceKm} km do local) • Medição das ${formatTime(station.time)}
+            Estação física de solo: <strong>${stationName}</strong> (a ~${station.distanceKm} km do local) • Medição das ${formatTime(station.time)}
             ${station.distanceKm > 6 ? `<br><small style="color: #94a3b8; font-size: 0.82em; display: inline-block; margin-top: 2px;">Nota: Esta localidade não possui estação física no local; a verificação baseia-se na estação oficial de superfície mais próxima da rede do IPMA.</small>` : ''}
+            ${station.isStale ? `<br><small style="color: #f59e0b; font-size: 0.82em; display: inline-block; margin-top: 2px;">Atenção: nenhuma estação próxima reportou nas últimas 2 horas; a leitura usada é antiga.</small>` : ''}
           </p>
         </div>
 
         <div class="station-real-box">
-          <span class="station-box-label">Estação Física (${station.name})</span>
-          <span class="station-box-temp">${formatTemp(realTemp)}°C</span>
+          <span class="station-box-label">Estação Física (${stationName})</span>
+          <span class="station-box-temp">${formatTemp(measuredTemp)}°C</span>
           <span class="station-box-sub">${station.humidity ? `${station.humidity}% humidade` : ''} ${station.windSpeed ? `• ${formatWind(station.windSpeed, station.windDirection)}` : ''}</span>
+          ${altitudeNote ? `<span class="station-box-sub">${altitudeNote}</span>` : ''}
         </div>
       </div>
 
@@ -88,7 +95,7 @@ export function renderGroundTruthCard(container, { groundTruthData, isPortugal =
           </svg>
         </div>
         <div class="verdict-text">
-          <strong>Veredito da Hora Atual:</strong> 
+          <strong>Veredito para a hora da medição (${formatTime(station.time)}):</strong> 
           ${isConsensusWinner 
             ? `O <strong>Consenso Multimodelo</strong> superou os modelos isolados com uma aproximação de apenas ±${winner.errorTemp}°C da leitura real do sensor!` 
             : `O modelo <strong>${winner.name}</strong> teve a menor margem de erro (±${winner.errorTemp}°C), seguido de perto pelo Consenso.`
