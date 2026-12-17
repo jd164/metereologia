@@ -284,7 +284,7 @@ export async function getIpmaSurfaceObservations() {
           temperature: p.temperatura,
           humidity: cleanObs(p.humidade),
           windSpeed: cleanObs(p.intensidadeVentoKM),
-          windDirection: p.descDirVento,
+          windDirection: /^[A-Z]{1,3}$/.test(p.descDirVento) ? p.descDirVento : null,
           pressure: cleanObs(p.pressao),
           precipitation: cleanObs(p.precAcumulada),
           time: toUtcIso(p.time)

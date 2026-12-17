@@ -2,10 +2,10 @@
  * Componente Daily Forecast - Previsão Diária a 7 Dias com Consenso e IPMA
  */
 
-import { getWeatherInfo, getWeatherSvg } from '../utils/weatherIcons.js';
-import { formatDayOfWeek, formatDateShort, formatTemp } from '../utils/formatters.js';
+import { getWeatherInfo, getWeatherSvg, getIpmaWeatherInfo } from '../utils/weatherIcons.js';
+import { formatDayOfWeek, formatDateShort, formatTemp, escapeHtml } from '../utils/formatters.js';
 
-export function renderDailyForecast(container, { dailyConsensus }) {
+export function renderDailyForecast(container, { dailyConsensus, ipmaWeatherTypes = {} }) {
   if (!dailyConsensus || dailyConsensus.length === 0) {
     container.innerHTML = '';
     return;
@@ -23,7 +23,9 @@ export function renderDailyForecast(container, { dailyConsensus }) {
   const rangeSpan = Math.max(1, overallMax - overallMin);
 
   const rowsHtml = dailyConsensus.map((day, idx) => {
-    const weather = getWeatherInfo(day.weatherCode);
+    // Em Portugal, o resumo oficial do dia do IPMA descreve melhor o dia do que um código horário
+    const weather = (day.ipmaData && getIpmaWeatherInfo(day.ipmaData.idWeatherType, ipmaWeatherTypes))
+      || getWeatherInfo(day.weatherCode);
     const dayName = formatDayOfWeek(day.date);
     const dateFormatted = formatDateShort(day.date);
     const min = formatTemp(day.tempMin);
@@ -43,7 +45,7 @@ export function renderDailyForecast(container, { dailyConsensus }) {
 
         <div class="daily-col-icon">
           ${getWeatherSvg(weather.icon, 28)}
-          <span class="daily-weather-text">${weather.label}</span>
+          <span class="daily-weather-text" title="${escapeHtml(weather.label)}">${escapeHtml(weather.label)}</span>
         </div>
 
         <div class="daily-col-rain">

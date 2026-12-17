@@ -3,7 +3,7 @@
  */
 
 import { getWeatherInfo, getWeatherSvg } from '../utils/weatherIcons.js';
-import { formatTime, formatTemp, formatWind, formatProb, escapeHtml } from '../utils/formatters.js';
+import { formatTime, formatTemp, formatWind, formatProb, formatDayOfWeek, escapeHtml } from '../utils/formatters.js';
 
 export function renderHeroConsensus(container, { location, currentHour, confidence, isNight = false, onToggleViewMode, activeViewMode }) {
   if (!currentHour) {
@@ -42,7 +42,7 @@ export function renderHeroConsensus(container, { location, currentHour, confiden
             <h2 class="location-name">${escapeHtml(location.name)}</h2>
             ${location.globalIdLocal ? '<span class="badge-ipma-official" title="Integrado com previsão oficial do IPMA e estações de superfície">IPMA Integrado</span>' : ''}
           </div>
-          <p class="location-subtitle">${escapeHtml(location.country)} • Atualização das ${formatTime(currentHour.time)}</p>
+          <p class="location-subtitle">${escapeHtml(location.country)} • Previsão para ${formatDayOfWeek(currentHour.time).toLowerCase()} às ${formatTime(currentHour.time)}</p>
         </div>
 
         <div class="view-mode-selector">

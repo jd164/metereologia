@@ -352,7 +352,8 @@ function renderAllComponents() {
 
   // 6. Previsão Diária
   renderDailyForecast(dom.daily, {
-    dailyConsensus: state.dailyConsensus
+    dailyConsensus: state.dailyConsensus,
+    ipmaWeatherTypes: state.ipmaWeatherTypes
   });
 }
 

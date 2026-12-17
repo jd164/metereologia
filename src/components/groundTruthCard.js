@@ -30,6 +30,11 @@ export function renderGroundTruthCard(container, { groundTruthData, isPortugal =
   const { station, realTemp, ranking, winner, altitudeCorrection, elevationDiff } = groundTruthData;
   const measuredTemp = groundTruthData.measuredTemp ?? realTemp;
   const isConsensusWinner = winner?.isConsensus;
+  const consensusRank = ranking.findIndex(item => item.isConsensus) + 1;
+  const consensusError = ranking[consensusRank - 1]?.errorTemp;
+  const consensusSummary = consensusRank === 2
+    ? `O Consenso ficou logo a seguir (±${consensusError}°C).`
+    : `O Consenso ficou em ${consensusRank}.º lugar (±${consensusError}°C).`;
   const stationName = escapeHtml(station.name);
   const altitudeNote = altitudeCorrection
     ? `Corrigida para a altitude do local: ${realTemp.toFixed(1)}°C (estação ${Math.abs(elevationDiff)} m mais ${elevationDiff > 0 ? 'alta' : 'baixa'})`
@@ -98,7 +103,7 @@ export function renderGroundTruthCard(container, { groundTruthData, isPortugal =
           <strong>Veredito para a hora da medição (${formatTime(station.time)}):</strong> 
           ${isConsensusWinner 
             ? `O <strong>Consenso Multimodelo</strong> superou os modelos isolados com uma aproximação de apenas ±${winner.errorTemp}°C da leitura real do sensor!` 
-            : `O modelo <strong>${winner.name}</strong> teve a menor margem de erro (±${winner.errorTemp}°C), seguido de perto pelo Consenso.`
+            : `O modelo <strong>${winner.name}</strong> teve a menor margem de erro (±${winner.errorTemp}°C). ${consensusSummary}`
           }
         </div>
       </div>

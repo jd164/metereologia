@@ -968,6 +968,15 @@ body::before {
   color: var(--text-primary);
 }
 
+.metric-val-truncate {
+  min-width: 0;
+  max-width: 65%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
 .metric-val.val-rain {
   color: var(--accent-sky);
 }

@@ -219,8 +219,24 @@ export function computeDailyConsensus(hourlyConsensus, ipmaDailyForecast = null)
       if (!isNaN(ipmaProb) && ipmaProb >= 0) finalPrecipProb = Math.round((precipProbMax * 0.7) + (ipmaProb * 0.3));
     }
 
-    // Representação do código de tempo do dia (das 12h ou média diurna)
-    const middayHour = hours.find(h => h.time.includes('T12:')) || hours[Math.floor(hours.length / 2)];
+    // Código do dia: precipitação se ocorrer em pelo menos 3 horas (a qualquer hora),
+    // caso contrário o estado do céu mais frequente durante o dia (08h-20h)
+    const countCodes = (list) => {
+      const counts = {};
+      list.forEach(h => { counts[h.weatherCode] = (counts[h.weatherCode] || 0) + 1; });
+      return counts;
+    };
+    const allCounts = countCodes(hours);
+    const wetCodes = Object.keys(allCounts).map(Number).filter(c => c >= 51 && allCounts[c] >= 3);
+    const daytime = hours.filter(h => {
+      const hr = parseInt(h.time.slice(11, 13), 10);
+      return hr >= 8 && hr <= 20;
+    });
+    const skyCounts = countCodes(daytime.length > 0 ? daytime : hours);
+    const skyCodes = Object.keys(skyCounts).map(Number);
+    const dayCode = wetCodes.length > 0
+      ? Math.max(...wetCodes)
+      : skyCodes.reduce((a, b) => (skyCounts[b] > skyCounts[a] ? b : a), skyCodes[0] ?? 0);
 
     return {
       date: dateStr,
@@ -230,7 +246,7 @@ export function computeDailyConsensus(hourlyConsensus, ipmaDailyForecast = null)
       precipitationSum: precipSum,
       maxWindSpeed: maxWind,
       avgSpread,
-      weatherCode: middayHour ? middayHour.weatherCode : 0,
+      weatherCode: dayCode,
       hasIpmaBlend: !!ipmaDay,
       ipmaData: ipmaDay
     };

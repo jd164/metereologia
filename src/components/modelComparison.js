@@ -33,7 +33,7 @@ export function renderModelComparison(container, { currentHour, weights, ipmaDai
 
     const stationLabel = groundTruthData?.station?.distanceKm <= 5 ? 'Sensor de Solo' : 'Estação Próxima';
     const stationValue = groundTruthData?.station?.name 
-      ? `${escapeHtml(groundTruthData.station.name.slice(0, 10))} (${formatTemp(groundTruthData.measuredTemp ?? groundTruthData.realTemp)}°)` 
+      ? `${formatTemp(groundTruthData.measuredTemp ?? groundTruthData.realTemp)}° · ${escapeHtml(groundTruthData.station.name)}` 
       : 'Oficial IPMA';
 
     ipmaCardHtml = `
@@ -61,7 +61,7 @@ export function renderModelComparison(container, { currentHour, weights, ipmaDai
             </div>
             <div class="model-metric-item">
               <span class="metric-name">${stationLabel}</span>
-              <span class="metric-val" title="${groundTruthData?.station?.name || ''} a ~${groundTruthData?.station?.distanceKm || 0} km">${stationValue}</span>
+              <span class="metric-val metric-val-truncate" title="${escapeHtml(groundTruthData?.station?.name || '')} a ~${groundTruthData?.station?.distanceKm || 0} km">${stationValue}</span>
             </div>
             <div class="model-metric-item">
               <span class="metric-name">Vento Real</span>
