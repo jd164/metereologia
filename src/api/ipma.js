@@ -12,6 +12,8 @@ let surfaceStationsCache = null;
 let surfaceStationsCacheTime = 0;
 let observationsPromise = null;
 let observationsTime = 0;
+let warningsPromise = null;
+let warningsTime = 0;
 const aggregateCache = new Map();
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -57,6 +59,19 @@ function fetchObservations() {
   return observationsPromise;
 }
 
+function fetchWarnings() {
+  if (!warningsPromise || Date.now() - warningsTime > CACHE_TTL_MS) {
+    warningsTime = Date.now();
+    warningsPromise = fetch(`${BASE_URL}/forecast/warnings/warnings_www.json`)
+      .then(res => {
+        if (!res.ok) throw new Error(`IPMA warnings error: ${res.status}`);
+        return res.json();
+      });
+    warningsPromise.catch(() => { warningsPromise = null; });
+  }
+  return warningsPromise;
+}
+
 /**
  * Obtém a lista de distritos e concelhos com coordenadas e globalIdLocal (cobertura total de 400+ locais)
  */
@@ -73,6 +88,7 @@ export async function getIpmaLocations() {
         longitude: parseFloat(item.longitude),
         idDistrict: item.idDistrito,
         idConcelho: item.idConcelho,
+        idAreaAviso: item.idAreaAviso,
         isIpma: true,
         country: 'Portugal'
       }));
@@ -92,6 +108,7 @@ export async function getIpmaLocations() {
       latitude: parseFloat(item.latitude),
       longitude: parseFloat(item.longitude),
       idDistrict: item.idDistrito,
+      idAreaAviso: item.idAreaAviso,
       isIpma: true,
       country: 'Portugal'
     }));
@@ -414,5 +431,43 @@ export async function getNearestIpmaLocation(lat, lon) {
 
   // Se estiver a menos de 70 km de um concelho do IPMA, associar
   return minDist < 70 ? nearest : null;
+}
+
+const WARNING_LEVEL_RANK = { yellow: 1, orange: 2, red: 3 };
+
+/**
+ * Obtém os avisos meteorológicos do IPMA (amarelo, laranja e vermelho, até 3 dias)
+ * em vigor ou previstos para a área de aviso (distrito ou ilha) do local.
+ * Devolve null se os avisos não puderem ser obtidos.
+ */
+export async function getIpmaWarnings(globalIdLocal, lat, lon) {
+  try {
+    const locations = await getIpmaLocations();
+    const location = locations.find(l => l.globalIdLocal === globalIdLocal)
+      ?? await getNearestIpmaLocation(lat, lon);
+    const areaId = location?.idAreaAviso;
+    if (!areaId) return null;
+
+    const json = await fetchWarnings();
+    const now = Date.now();
+    const warnings = json
+      .filter(w => w.idAreaAviso === areaId && WARNING_LEVEL_RANK[w.awarenessLevelID])
+      .map(w => ({
+        type: w.awarenessTypeName,
+        level: w.awarenessLevelID,
+        levelRank: WARNING_LEVEL_RANK[w.awarenessLevelID],
+        // As horas dos avisos vêm em UTC sem sufixo, tal como indicado no site do IPMA
+        start: toUtcIso(w.startTime),
+        end: toUtcIso(w.endTime),
+        text: (w.text || '').trim()
+      }))
+      .filter(w => Date.parse(w.end) > now)
+      .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+
+    return { areaId, warnings };
+  } catch (err) {
+    console.warn('Erro ao carregar avisos meteorológicos do IPMA:', err);
+    return null;
+  }
 }
 

@@ -14,7 +14,9 @@ import {
   getIpmaSurfaceObservations,
   getIpmaHourlyStationReadings,
   getNearestIpmaLocation,
-  getIpmaWeatherTypes
+  getIpmaLocations,
+  getIpmaWeatherTypes,
+  getIpmaWarnings
 } from './api/ipma.js';
 
 // Engines
@@ -36,6 +38,7 @@ import { renderHourlyForecast } from './components/hourlyForecast.js';
 import { renderDailyForecast } from './components/dailyForecast.js';
 import { renderRadarMap } from './components/radarMap.js';
 import { renderSettingsModal } from './components/settingsModal.js';
+import { renderWeatherAlerts } from './components/alertsBanner.js';
 
 // Estado Global da Aplicação
 const state = {
@@ -54,6 +57,7 @@ const state = {
   ipmaHourlyForecast: [],
   ipmaHourlyReadings: [],
   ipmaWeatherTypes: {},
+  ipmaWarnings: null,
   locationElevation: null,
   selectedHourIndex: null,
   isLoading: false
@@ -62,6 +66,7 @@ const state = {
 // Elementos DOM
 const dom = {
   header: document.getElementById('header-mount'),
+  alerts: document.getElementById('alerts-mount'),
   hero: document.getElementById('hero-mount'),
   comparison: document.getElementById('comparison-mount'),
   groundtruth: document.getElementById('groundtruth-mount'),
@@ -124,12 +129,17 @@ async function loadWeatherData() {
     const loc = state.currentLocation;
     const isPortugal = loc.country === 'Portugal' || !!loc.globalIdLocal;
 
-    // Se estiver em Portugal e faltar globalIdLocal, descobrir automaticamente
-    if (isPortugal && !loc.globalIdLocal) {
-      const nearestIpma = await getNearestIpmaLocation(loc.latitude, loc.longitude);
+    // Se estiver em Portugal e faltar globalIdLocal (ou for um id que o IPMA não conhece), descobrir automaticamente
+    if (isPortugal) {
+      const ipmaLocations = await getIpmaLocations();
       if (isStale()) return;
-      if (nearestIpma) {
-        loc.globalIdLocal = nearestIpma.globalIdLocal;
+      const isKnownId = ipmaLocations.some(l => l.globalIdLocal === loc.globalIdLocal);
+      if (!loc.globalIdLocal || (!isKnownId && ipmaLocations.length > 0)) {
+        const nearestIpma = await getNearestIpmaLocation(loc.latitude, loc.longitude);
+        if (isStale()) return;
+        if (nearestIpma) {
+          loc.globalIdLocal = nearestIpma.globalIdLocal;
+        }
       }
     }
 
@@ -150,13 +160,15 @@ async function loadWeatherData() {
       promises.push(findNearestIpmaStation(loc.latitude, loc.longitude));
       promises.push(getIpmaSurfaceObservations());
       promises.push(getIpmaWeatherTypes());
+      promises.push(getIpmaWarnings(loc.globalIdLocal, loc.latitude, loc.longitude));
     } else {
       promises.push(Promise.resolve(null));
       promises.push(Promise.resolve([]));
       promises.push(Promise.resolve({}));
+      promises.push(Promise.resolve(null));
     }
 
-    const [multiData, ipmaDaily, ipmaHourly, nearestStation, allStations, weatherTypes] = await Promise.all(promises);
+    const [multiData, ipmaDaily, ipmaHourly, nearestStation, allStations, weatherTypes, warnings] = await Promise.all(promises);
     if (isStale()) return;
 
     // Com estação próxima: leituras horárias das últimas 24h e altitudes (local e estação)
@@ -181,6 +193,7 @@ async function loadWeatherData() {
     state.surfaceStations = allStations || [];
     state.ipmaHourlyReadings = hourlyReadings;
     state.ipmaWeatherTypes = weatherTypes || {};
+    state.ipmaWarnings = warnings;
     state.locationElevation = elevations[0] ?? null;
 
     // 1. Processar Ensemble & Consenso
@@ -199,6 +212,10 @@ async function loadWeatherData() {
     // 5. Renderizar todos os componentes
     renderAllComponents();
     renderRadar();
+    renderWeatherAlerts(dom.alerts, {
+      alerts: state.ipmaWarnings,
+      utcOffsetSeconds: getUtcOffsetSeconds()
+    });
 
   } catch (err) {
     if (isStale()) return;
@@ -411,6 +428,7 @@ function openWeightsSettingsModal() {
  * Efeitos de Carregamento e Erro
  */
 function showLoadingUI() {
+  renderWeatherAlerts(dom.alerts, { alerts: null });
   dom.hero.innerHTML = `
     <div class="hero-consensus-card" style="text-align: center; padding: 4rem 2rem;">
       <div class="live-pulse" style="width: 16px; height: 16px; margin: 0 auto 1.5rem;"></div>

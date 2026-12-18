@@ -842,6 +842,190 @@ body::before {
 }
 
 /* ==========================================================================
+   Avisos Meteorológicos (IPMA)
+   ========================================================================== */
+
+.alerts-section {
+  --alert-color: #facc15;
+  border-color: color-mix(in srgb, var(--alert-color) 45%, transparent);
+  box-shadow: var(--shadow-md), 0 0 30px color-mix(in srgb, var(--alert-color) 12%, transparent);
+  padding: 1.25rem 1.5rem;
+}
+
+.level-yellow { --alert-color: #facc15; }
+.level-orange { --alert-color: #fb923c; }
+.level-red { --alert-color: #ef4444; }
+.level-green { --alert-color: var(--accent-emerald); }
+
+.alerts-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.alerts-title-block {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.alerts-title-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  color: var(--alert-color);
+  background: color-mix(in srgb, var(--alert-color) 14%, transparent);
+}
+
+.alerts-source-link {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent-sky);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.alerts-source-link:hover {
+  text-decoration: underline;
+}
+
+.alerts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 0.85rem;
+}
+
+.alert-card {
+  background: var(--bg-card);
+  border: 1px solid var(--glass-border);
+  border-left: 4px solid var(--alert-color);
+  border-radius: var(--radius-md);
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.alert-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+
+.alert-type-icon {
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.alert-card-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.alert-card-title strong {
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  color: var(--text-primary);
+}
+
+.alert-status {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.alert-level-badge {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.22rem 0.6rem;
+  border-radius: var(--radius-full);
+  color: var(--alert-color);
+  background: color-mix(in srgb, var(--alert-color) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--alert-color) 40%, transparent);
+}
+
+.alert-periods {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.alert-period {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.alert-period.is-current {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.alert-dot {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--alert-color);
+  box-shadow: 0 0 8px var(--alert-color);
+}
+
+.alert-period-level {
+  min-width: 4.6rem;
+}
+
+.alert-period-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.alert-details summary {
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent-sky);
+}
+
+.alert-details p {
+  margin-top: 0.45rem;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.alerts-none {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.7rem 1.1rem;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+}
+
+.alerts-none .alerts-source-link {
+  margin-left: auto;
+}
+
+/* ==========================================================================
    Model Comparison Grid
    ========================================================================== */
 

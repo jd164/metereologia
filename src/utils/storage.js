@@ -41,7 +41,7 @@ export function getFavorites() {
       DEFAULT_LOCATION,
       { name: 'Porto', country: 'Portugal', latitude: 41.1496, longitude: -8.611, globalIdLocal: 1131200 },
       { name: 'Faro', country: 'Portugal', latitude: 37.0194, longitude: -7.9304, globalIdLocal: 1080500 },
-      { name: 'Funchal', country: 'Portugal', latitude: 32.6511, longitude: -16.9097, globalIdLocal: 3310100 }
+      { name: 'Funchal', country: 'Portugal', latitude: 32.6511, longitude: -16.9097, globalIdLocal: 2310300 }
     ];
   } catch {
     return [DEFAULT_LOCATION];
